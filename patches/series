@@ -1,3 +1,12 @@
 # Une entrée par ligne, nom de fichier relatif à patches/, dans l'ordre d'application.
 # Lignes vides et lignes commencant par # ignorees. Format attendu : diff -u, niveau -p1.
-# Aucun correctif par defaut : fichier intentionnellement vide de contenu actif.
+# Correctifs upstream Mesa appliques dans l'ordre, verifies contre 9cb4a4fb42a8a067cd2250e116c6a605b527a093.
+# Aucun n'a ete valide sur appareil Snapdragon 888 / Adreno 660 (21 decembre 2026).
+0001-tu-autotune-order-history-reference-drop-release.patch
+0002-tu-autotune-expire-old-latency-timestamps.patch
+0003-tu-autotune-single-history-reference.patch
+0004-tu-a6xx-limit-combined-sampler-preload.patch
+0005-tu-empty-fs-skip-dynamic-offset-load.patch
+0006-tu-a6xx-narrow-d32s8-early-z-workaround.patch
+0007-tu-avoid-gmem-blit-event-resolve-packed-formats.patch
+0008-tu-skip-dynamic-descriptor-copies-static-binds.patch

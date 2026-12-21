@@ -1,0 +1,93 @@
+From bda4a67701d8e28a9b927a1ee0b4331b4847d6c5 Mon Sep 17 00:00:00 2001
+From: Dhruv Mark Collins <mark@igalia.com>
+Date: Sun, 8 Nov 2026 20:37:36 +0000
+Subject: [PATCH] tu/autotune: Remove latency tracking entries once their
+ spikes are old
+
+The cleanup removes an RP's latency tracking entry once it has no
+recent latency events and its spike flag is cleared, but a latency
+event's timestamp is only removed when another event for the same RP is
+recorded, which adds a new one. An RP's entry therefore stayed for as
+long as the device did, once it had seen a single spike.
+
+Remove the timestamps that are outside of the window in the cleanup too.
+
+Fixes: 3fcec4762f3 ("tu/autotune: Add "Preempt Optimize" mode")
+Signed-off-by: Dhruv Mark Collins <mark@igalia.com>
+Assisted-by: LLM
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46099>
+---
+ src/freedreno/vulkan/tu_autotune.cc | 22 ++++++++++++++--------
+ src/freedreno/vulkan/tu_autotune.h  |  2 ++
+ 2 files changed, 16 insertions(+), 8 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
+index 63e096e1a354..f6336e7ce114 100644
+--- a/src/freedreno/vulkan/tu_autotune.cc
++++ b/src/freedreno/vulkan/tu_autotune.cc
+@@ -1473,6 +1473,17 @@ tu_autotune::supports_preempt_latency_tracking() const
+    return supported_mod_flags & static_cast<uint32_t>(mod_flag::PREEMPT_OPTIMIZE);
+ }
+ 
++void
++tu_autotune::rp_latency_tracker::remove_old_timestamps(uint64_t now)
++{
++   constexpr uint64_t LATENCY_WINDOW_NS = 2'000'000'000; /* 2s */
++
++   recent_latency_timestamps_ns.erase(
++      std::remove_if(recent_latency_timestamps_ns.begin(), recent_latency_timestamps_ns.end(),
++                     [&](uint64_t ts) { return (now - ts) > LATENCY_WINDOW_NS; }),
++      recent_latency_timestamps_ns.end());
++}
++
+ void
+ tu_autotune::cleanup_latency_tracking()
+ {
+@@ -1505,6 +1516,7 @@ tu_autotune::cleanup_latency_tracking()
+       }
+ 
+       /* Remove tracking entry if no recent latency events and flag is cleared. */
++      tracker.remove_old_timestamps(now);
+       if (tracker.recent_latency_timestamps_ns.empty() && !tracker.info.seen_latency_spike) {
+          it = rp_latency_tracking.erase(it);
+       } else {
+@@ -1558,8 +1570,7 @@ tu_autotune::process_entries()
+ void
+ tu_autotune::process_batch_preempt_data(rp_entry_batch &batch)
+ {
+-   constexpr uint64_t LATENCY_THRESHOLD_US = 1500;       /* 1.5ms */
+-   constexpr uint64_t LATENCY_WINDOW_NS = 2'000'000'000; /* 2s */
++   constexpr uint64_t LATENCY_THRESHOLD_US = 1500; /* 1.5ms */
+ 
+    if (!batch.preempt_latency.allocated)
+       return;
+@@ -1597,12 +1608,7 @@ tu_autotune::process_batch_preempt_data(rp_entry_batch &batch)
+ 
+    auto &tracker = rp_latency_tracking[gpu_data.preemption_latency_rp_hash];
+    tracker.recent_latency_timestamps_ns.push_back(now);
+-
+-   /* Remove old timestamps outside the window. */
+-   tracker.recent_latency_timestamps_ns.erase(
+-      std::remove_if(tracker.recent_latency_timestamps_ns.begin(), tracker.recent_latency_timestamps_ns.end(),
+-                     [&](uint64_t ts) { return (now - ts) > LATENCY_WINDOW_NS; }),
+-      tracker.recent_latency_timestamps_ns.end());
++   tracker.remove_old_timestamps(now);
+ 
+    /* Mark as latency-sensitive if 2+ occurrences in window. */
+    if (tracker.recent_latency_timestamps_ns.size() >= 2) {
+diff --git a/src/freedreno/vulkan/tu_autotune.h b/src/freedreno/vulkan/tu_autotune.h
+index a935c505fcf9..f2271ea7c470 100644
+--- a/src/freedreno/vulkan/tu_autotune.h
++++ b/src/freedreno/vulkan/tu_autotune.h
+@@ -235,6 +235,8 @@ struct tu_autotune {
+    struct rp_latency_tracker {
+       std::vector<uint64_t> recent_latency_timestamps_ns; /* Timestamps of recent latency events */
+       rp_latency_info info;
++
++      void remove_old_timestamps(uint64_t now);
+    };
+ 
+    /* Global map tracking RPs that have caused preemption latency */
+-- 
+GitLab
+

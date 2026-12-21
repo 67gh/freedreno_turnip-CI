@@ -54,7 +54,10 @@ d’application ; les lignes vides et celles commençant par `#` sont ignorées.
 Chaque correctif est d’abord vérifié en mode `--dry-run` contre le commit Mesa
 figé ci-dessus ; un rejet de hunk arrête la compilation avant toute étape
 Meson. Le détail des vérifications et applications est conservé dans
-`patches.log` du dossier d’exécution. Aucun correctif n’est fourni par défaut.
+`patches.log` du dossier d’exécution. Les correctifs `patches/0001..0008-*.patch`
+sont fournis et déclarés dans `series` : ils reprennent des correctifs Mesa
+upstream (autotune, a6xx, descriptors) vérifiés contre le commit figé, sans
+validation matérielle sur Adreno 660.
 
 ## Installer et diagnostiquer
 
@@ -70,6 +73,44 @@ intégrité ZIP. Les bibliothèques système reconnues doivent aussi être acces
 dans l’espace de chargement de l’application ; seul un essai sur appareil le confirme.
 `runtimeTested: false` est conservé tant que ces essais n’ont pas été réalisés.
 Les témoignages historiques sont séparés dans [list.md](list.md).
+
+## Réglages Adreno 660 (Snapdragon 888)
+
+Ces variables sont lues par Turnip et ne sont pas modifiées automatiquement par
+le ZIP : à définir dans le chargeur s’il accepte des variables par application,
+sinon selon la méthode fournie par celui-ci. Les profils ci-dessous sont des
+pistes à comparer sur l’Adreno 660 ; aucun gain de FPS ni baisse de chauffe n’a
+été mesuré ici. Turnip reste un pilote a6xx multi-GPU : les correctifs et ces
+réglages ne rendent pas le binaire exclusif au 888.
+
+| Profil à essayer | Variables | Comportement documenté dans Mesa |
+|---|---|---|
+| Équilibré (défaut) | aucune, ou `TU_AUTOTUNE_ALGO=bandwidth` | autotune estime la bande passante SYSMEM/GMEM ; choix par défaut. |
+| Adaptatif mesuré | `TU_AUTOTUNE_ALGO=profiled` | mesure les durées réelles des render passes et ajuste le mode ; peut augmenter la variance des FPS. |
+| Favoriser GMEM | `TU_AUTOTUNE_ALGO=prefer_gmem` | choisit GMEM sauf preuve forte du contraire ; le tuilage peut coûter cher. |
+| Favoriser SYSMEM | `TU_AUTOTUNE_ALGO=prefer_sysmem` | choisit SYSMEM sauf preuve forte du contraire. Mesa force déjà ce choix pour DXVK/vkd3d via sa driconf interne. |
+| Limiter les micro-blocages | `TU_AUTOTUNE_FLAGS=preempt_optimize` | réduit le temps non préemptible (quitte à baisser la performance du render pass) ; occupe les deux derniers compteurs de performance GPU. |
+
+`TU_AUTOTUNE_FLAGS` accepte aussi `tune_small` (tune aussi les render passes à
+peu de draw calls) et `big_gmem` (forçage utilisé pour les tests ; tend à être
+moins performant d’après Mesa), combinables par virgule. Les algorithmes
+acceptés sont exactement `bandwidth`, `profiled`, `profiled_imm`,
+`prefer_sysmem` et `prefer_gmem` ; une valeur inconnue laisse le défaut.
+
+Pour diagnostiquer ou isoler un artefact, `TU_DEBUG=startup` journalise la
+configuration retenue, `TU_DEBUG=sysmem` ou `gmem` force un mode, et `nolrz`,
+`nolrzfc`, `nobin`, `nobinmerging`, `noubwc` ou `hiprio` désactivent/orientent
+des fonctions précises. `TU_DEBUG_FILE` permet de basculer à chaud certaines
+options (liste dans la documentation Mesa). `FD_DEV_FEATURES` (par exemple
+`has_fs_tex_prefetch=0`) surcharge des propriétés du GPU : à réserver au
+diagnostic, car cela peut dégrader ou casser le rendu.
+
+Pour la chauffe, ce pilote n’expose pas de régulateur thermique dédié : plafonner
+les FPS ou la résolution dans le jeu est plus prévisible qu’empiler des variables.
+Comparer un seul réglage à la fois, à scène et réglages identiques, en relevant
+FPS, stabilité, température/sous-fréquencement et autonomie ; revenir au défaut
+en cas d’artefact. Forcer les fréquences maximales via KGSL (`PWR_MAX`) n’est pas
+inclus dans ce build et augmente en général la consommation et la chauffe.
 
 ## GitHub Actions et versions
 

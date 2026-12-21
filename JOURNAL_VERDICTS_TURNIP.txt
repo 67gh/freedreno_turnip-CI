@@ -164,3 +164,125 @@ Relecture 2 : fichier livré sans entrée active ; n'a aucun effet sur un build 
 Relecture 3 : cohérent avec le nouveau paragraphe de README.md.
 SHA-256 : aa5799ec933eae153f726bfc2d91318248bea799ba3bbbd48ffe61980bcb39ab
 Verdict : fichier intentionnellement inerte ; infrastructure prête, aucun correctif A660 encore fourni ni testé.
+
+patches/0001..0008 (8 correctifs upstream Mesa) — création (21 décembre 2026)
+Analyse préalable : section 07 (patches/.gitkeep) et cycle patches-series relus. Les correctifs sont issus du dépôt Mesa upstream, téléchargés séparément, puis filtrés au seul diff utile lorsque nécessaire ; ils visent le commit figé 9cb4a4fb42a8a067cd2250e116c6a605b527a093 et ont été vérifiés en --dry-run séquentiel sur une copie propre de cette source.
+Rôle et risques avant création pour chaque fichier :
+- 0001-tu-autotune-order-history-reference-drop-release.patch (upstream 82faea4f) : corrige l'ordre de libération d'une référence d'historique de render pass dans tu_autotune.cc. Risque : modification du cycle de vie autotune, seule compilation et relecture upstream disponibles tant qu'aucun appareil ne l'exécute.
+- 0002-tu-autotune-expire-old-latency-timestamps.patch (upstream bda4a677) : purge les entrées de latence de préemption anciennes dans tu_autotune.cc/.h. Risque : changement de comptabilité mémoire/interne autotune non testé sur appareil.
+- 0003-tu-autotune-single-history-reference.patch (upstream 7c9b2268) : ne prend qu'une référence d'historique par render pass décidé dans tu_autotune.cc. Risque : gestion de références autotune, erreur non détectée par compilation seule.
+- 0004-tu-a6xx-limit-combined-sampler-preload.patch (upstream 07f3b0b4) : limite le préchargement des combined image samplers à 16 par étage sur a6xx dans tu_pipeline.cc. Risque : changement de comportement des descriptors a6xx (A660 inclus) à valider sur jeux/CTS.
+- 0005-tu-empty-fs-skip-dynamic-offset-load.patch (upstream 5de9701e) : évite l'émission d'un CP_LOAD_STATE6 inutile pour le FS vide sur tu_shader.cc ; correctif cité pour A660. Risque : faible sur le papier, mais non exécuté ici sur GPU.
+- 0006-tu-a6xx-narrow-d32s8-early-z-workaround.patch (upstream 456a0eea) : restreint le contournement EARLY_Z_LATE_Z pour D32S8 avec kill de fragment sur a6xx dans tu_cmd_buffer.cc. Risque : état de profondeur/stencil a6xx, hangs possibles si mal appliqué ; testé upstream sur A630/A660, pas ici.
+- 0007-tu-avoid-gmem-blit-event-resolve-packed-formats.patch (upstream 51b547df, limité au diff tu_clear_blit.cc) : évite les resolves blit-event GMEM pour les formats 4444/1555. Risque : chemin de resolve/copie Vulkan, compatibilité de rendu à vérifier.
+- 0008-tu-skip-dynamic-descriptor-copies-static-binds.patch (upstream a1715ff7) : saute la copie des descriptors dynamiques pour les binds purement statiques dans tu_cmd_buffer.cc. Risque : chemin descriptors Vulkan, erreur de binding possible si cas limite non couvert.
+Risque commun : empilement de huit correctifs non testés matériellement sur ce dépôt ; aucun gain de performance, de chauffe ou de compatibilité n'est affirmé. La compilation locale servira uniquement à vérifier qu'ils s'intègrent sans erreur de build.
+
+patches/0001-tu-autotune-order-history-reference-drop-release.patch — cycle 1 (21 décembre 2026)
+Relecture 1 (logique) : remplace l'ordre relaxed par release sur fetch_sub et acquire sur le chargement final du reaper dans tu_autotune.cc ; l'ordre des opérations est cohérent avec le commentaire et l'assertion de non-débordement reste présente.
+Relecture 2 (erreurs/cas limites) : aucun changement d'API ; l'écriture last_use_ts reste relaxed avant le release, le reaper ne libère qu'après acquire à zéro ; pas de nouveau cas de compteur négatif.
+Relecture 3 (cohérence) : s'applique proprement en premier sur la source figée, n'introduit aucun appel externe ni dépendance ; upstream 82faea4f reconnu.
+Tests : dry-run et application réelle sur copie des fichiers affectés réussis ; non exécuté sur GPU.
+SHA-256 : a24b5f096cacb1861d118fbb3c745914e09472eb9927ec8601976c4ddc0648b4
+Verdict : correctif conservé pour compilation ; validation matérielle requise.
+
+patches/0002-tu-autotune-expire-old-latency-timestamps.patch — cycle 1 (21 décembre 2026)
+Relecture 1 (logique) : factorise la purge des timestamps de latence de plus de 2 s dans remove_old_timestamps() et l'appelle aussi pendant cleanup_latency_tracking() ; supprime une entrée devenue vide et sans spike.
+Relecture 2 (erreurs/cas limites) : soustraction now - ts sur uint64_t suppose now >= ts (timestamps monotones) ; le seuil 2 000 000 000 ns est identique à celui d'origine ; le vecteur est purgé avant le test empty().
+Relecture 3 (cohérence) : déclaration ajoutée dans tu_autotune.h et définitions alignées avec les usages ; s'applique après 0001 sans rejet et sans toucher d'autre fichier.
+Tests : application réelle sur copie réussie ; compilation non encore observée à ce stade ; aucun essai de préempt_optimize sur appareil.
+SHA-256 : cb7a5265a1b9ce0a186bfed06a27109b72fe6ce1748534c475e6ceacde4a5749
+Verdict : correctif conservé ; mémoire longue durée corrigée, comportement runtime à vérifier.
+
+patches/0003-tu-autotune-single-history-reference.patch — cycle 1 (21 décembre 2026)
+Relecture 1 (logique) : find_or_create_rp_history renvoie un handle au lieu d'une référence nue, get_optimal_mode le conserve puis le déplace vers attach_rp_entry ; le timestamp n'est plus posé qu'à la destruction d'une référence.
+Relecture 2 (erreurs/cas limites) : la handle temporaire existe pendant tout l'usage de history, donc pas de fenêtre sans référence entre lookup et attachement ; last_use_ts est initialisé dans le constructeur de rp_history.
+Relecture 3 (cohérence) : signature de attach_rp_entry utilisée avec std::move, pas de changement d'en-tête ; apply après 0001-0002 réussi sur copie.
+Tests : application réelle réussie ; compilation pas encore constatée ; test matériel absent.
+SHA-256 : f81d25a84e45340e33340a36fef57187a4ed231f381d52fe26efcfad011daa41
+Verdict : correctif conservé ; course de libération corrigée sur le papier, à valider par build/appareil.
+
+patches/0004-tu-a6xx-limit-combined-sampler-preload.patch — cycle 1 (21 décembre 2026)
+Relecture 1 (logique) : plafonne par étage les combined image samplers préchargés à 16 dans le calcul de taille et l'émission, avec un budget par stage décrémenté à chaque binding.
+Relecture 2 (erreurs/cas limites) : MIN2 évite de dépasser le budget même avec plusieurs bindings ou tableaux ; break après le cas concerned ; tableaux plus petits que 16 inchangés ; réduction des paquets émis cohérente entre load_state_size et emit_load_state.
+Relecture 3 (cohérence) : concerne tu_pipeline.cc a6xx (dont A660), macro locale au fichier ; applique après 0001-0003 sans conflit.
+Tests : application réelle sur copie réussie ; upstream 07f3b0b4 cite des mesures A6XX mais aucune n'est reproduite ici.
+SHA-256 : f406fdf3e9d4328149e4769f008c3d156e4248c94f48a7ff7e84359d7be9ed82
+Verdict : correctif conservé ; gain non mesuré localement, risque de compatibilité pipeline à tester.
+
+patches/0005-tu-empty-fs-skip-dynamic-offset-load.patch — cycle 1 (21 décembre 2026)
+Relecture 1 (logique) : initialise dynamic_offset_loc à UINT32_MAX dans tu_shader_init, alignant les shaders singletons (FS vide) sur ceux issus de tu_shader_create.
+Relecture 2 (erreurs/cas limites) : ajout d'une seule affectation avant les autres sentinelles ; évite l'émission de CP_LOAD_STATE6_FRAG de zéros pour le FS vide ; aucun autre champ modifié.
+Relecture 3 (cohérence) : correctif upstream 5de9701e cité pour A660 ; applique après 0004 sans conflit ; ne contredit pas les autres champs idx=-1.
+Tests : application réelle réussie ; compilation pas encore constatée ; A660 non disponible.
+SHA-256 : aa1fa23a31b88ed3234b3b52c6412b325b55ec19e6e93e667e7ff0d9472239e4
+Verdict : correctif conservé en priorité A660 ; validation matérielle requise.
+
+patches/0006-tu-a6xx-narrow-d32s8-early-z-workaround.patch — cycle 1 (21 décembre 2026)
+Relecture 1 (logique) : restreint le passage LATE_Z pour EARLY_Z_LATE_Z, D32_SFLOAT_S8_UINT et kill fragment aux cas avec stencil activé et depth test désactivé.
+Relecture 2 (erreurs/cas limites) : les conditions ajoutées (stencil_test_enable && !depth_test_enable) correspondent à l'énoncé du commit ; les autres combinaisons A6XX laissent désormais le zmode calculé, ce qui élargit le comportement par rapport à l'ancien workaround.
+Relecture 3 (cohérence) : variables présentes dans le contexte de tu6_build_depth_plane_z_mode ; applique après 0005 sans rejet ; testé upstream sur A630/A660, pas ici.
+Tests : application réelle réussie ; pas de compilation GPU ni de reproduction de hang.
+SHA-256 : 200d9b73781bf040d4789760ad45ebb9082290ab0a09a5698c12662e8e0cb7b0
+Verdict : correctif conservé pour A660 ; surveillance des hangs D32S8 recommandée après essai.
+
+patches/0007-tu-avoid-gmem-blit-event-resolve-packed-formats.patch — cycle 1 (21 décembre 2026)
+Relecture 1 (logique) : ajoute les formats packés 4444/1555 à la liste des formats où blit_can_resolve retourne false, imposant le chemin CP_BLIT.
+Relecture 2 (erreurs/cas limites) : les 8 enums Vulkan listés correspondent aux formats packés visés ; les autres formats gardent leur comportement ; diff limité à tu_clear_blit.cc, le changement CI zink retiré est sans effet sur le pilote.
+Relecture 3 (cohérence) : upstream 51b547df (même changement que 4e2ca482 côté freedreno) ; applique après 0006 sur copie.
+Tests : application réelle réussie ; non testé avec jeux/CTS, effet performance non affirmé.
+SHA-256 : f1934d0a08426e2ff62fc4ded40cb393d040f8e3d8a22724ce0aeb1261cfa945
+Verdict : correctif de rendu conservé ; vérifier les resolves 4444/1555 sur appareil.
+
+patches/0008-tu-skip-dynamic-descriptor-copies-static-binds.patch — cycle 1 (21 décembre 2026)
+Relecture 1 (logique) : remplace le test dynamic_offset_offset par dyn_idx pour décider de la mise à jour du set réservé et de la copie des descriptors dynamiques dans tu_bind_descriptor_sets.
+Relecture 2 (erreurs/cas limites) : dyn_idx est incrémenté uniquement pour les offsets dynamiques réellement consommés et l'assert dyn_idx == dynamicOffsetCount précède le test ; les binds purement statiques évitent la copie, les binds avec offsets dynamiques gardent l'ancien chemin.
+Relecture 3 (cohérence) : upstream a1715ff7, applique après 0007 sans conflit ; aucune autre allocation conditionnelle oubliée dans le hunk.
+Tests : application réelle réussie ; compilation pas encore constatée ; validation Vulkan/descripteurs sur appareil absente.
+SHA-256 : c760d3374b3e285c69f4c0e3741516deed6aa29ee5e1911728ea03d1bba87392
+Verdict : correctif conservé ; risque de binding à couvrir par essais réels/CTS.
+
+patches/series — cycle correctifs A660 (21 décembre 2026)
+Analyse avant modification : section 07 et cycle patches-series relus ; le fichier était inerte et devait lister chaque patch dans l'ordre.
+Relecture 1 : les 8 noms sont exactement les 8 fichiers présents dans patches/, dans l'ordre 0001 à 0008, aucun .patch non déclaré ; commentaires # corrects.
+Relecture 2 : l'en-tête ne prétend plus qu'aucun correctif n'est fourni ; ligne vide finale conservée ; format une entrée par ligne compatible avec preflight()/apply_patches().
+Relecture 3 : cohérent avec README (paragraphe patches) et changelog ; application séquentielle des 8 entrées sur copie de la source figée réussie.
+SHA-256 : d16daa0d7ae7e5fb9ae0b770b5954fe98bdb47f7f27d4b4adb2d0aa77fdf0ef4
+Verdict : prêt pour le builder ; non exécuté via le workflow CI.
+
+README.md — cycle correctifs/réglages A660 (21 décembre 2026)
+Analyse avant modification : section 03 et cycles reconstruits/patches relus ; le paragraphe « aucun correctif fourni » et l'absence de réglages A660 étaient devenus incomplets.
+Relecture 1 : nouveau paragraphe patches (8 correctifs upstream, pas de validation Adreno 660) et section Réglages Adreno 660 cohérents avec le comportement décrit par Mesa (TU_AUTOTUNE_ALGO, TU_AUTOTUNE_FLAGS, TU_DEBUG, TU_DEBUG_FILE, FD_DEV_FEATURES).
+Relecture 2 : valeurs exactes vérifiées dans tu_autotune.cc/tu_util.cc/tu_device.cc et docs freedreno.rst ; aucun gain de FPS ni baisse de chauffe promis ; avertissement sur PWR_MAX et tuilage présents ; variables présentées comme à définir par le chargeur.
+Relecture 3 : reste du README inchangé et non contredit ; liens et structure Markdown valides ; cohérent avec changelog et patches/series.
+Tests : lecture relue ; tests Python exécutés (voir ci-dessous, 1 erreur d'environnement Termux sans lien avec la doc) ; pas de test matériel.
+SHA-256 : 70173a002607b6db8a6eaa7e922755c30406c33e2af74c9888630ba46e561cb3
+Verdict : documentation factuelle ; profils à valider sur Snapdragon 888.
+
+changelog.md — cycle correctifs/réglages A660 (21 décembre 2026)
+Analyse avant modification : section 04 et cycles reconstruits relus ; ajout daté nécessaire pour tracer les correctifs et la doc.
+Relecture 1 : entrée du 21 décembre 2026 décrit les 8 patches, la doc des variables et l'absence d'essai matériel.
+Relecture 2 : aucune promesse de gain ou de chauffe ; runtimeTested faux explicitement rappelé ; ne réécrit pas l'historique du 10 octobre.
+Relecture 3 : cohérent avec README, patches/series et builder (patches appliqués avant compilation).
+SHA-256 : bca2050f1de6c3fd2b809a34ccb3571ef75c63a4fcfa9156f8e48bfb99af7b58
+Verdict : changelog à jour.
+
+TESTS ET CONTRÔLES — 21 décembre 2026
+bash -n turnip_builder.sh : code 0.
+python3 -m unittest discover -s tests -v : 11 tests OK, 1 ERROR (test_package_and_no_overwrite) car le Python Termux de cet environnement n'expose pas os.link (AttributeError) ; ce n'est pas une modification du projet ni un test réussi. Les tests de validation ELF, packaging simulé antérieur et extraction restent valides.
+Application réelle des 8 correctifs de patches/series sur une copie locale des 6 fichiers sources affectés (tu_autotune.cc/.h, tu_pipeline.cc, tu_shader.cc, tu_cmd_buffer.cc, tu_clear_blit.cc) : tous appliqués sans rejet, empreintes des fichiers patchées calculées. Aucun fichier source Mesa du dépôt projet n'a été modifié.
+Compilation locale ARM64 toujours en cours au moment de cette entrée ; résultat à consigner après observation effective.
+
+COMPILATION LOCALE ET EMPAQUETAGE EXPÉRIMENTAL — 21 décembre 2026
+Source : archive Mesa 9cb4a4fb42a8a067cd2250e116c6a605b527a093 (SHA-256 a54723117626a3dcd8c36cbaa0a4dfc4bffa1670560978fc8ad17bdbfbd9e01a), environnement Android ARM64 Termux, clang/clang++ 21.1.8 avec --target=aarch64-linux-android34, lld, libc++_static.a/libc++abi.a extraits du NDK r29.
+Premier constat corrigé : le clang Termux par défaut ciblait android24 (AHardwareBuffer indisponible) ; wrappers locaux avec --target=aarch64-linux-android34 puis configuration Meson propre.
+Compilation 1 (source non patchée) : Meson configuré, Ninja 687 étapes, code retour 0 ; bibliothèque stock copiée hors arbre.
+Application réelle des 8 correctifs du projet via patch -p1 sur la source : tous appliqués sans rejet (apply-project-patches.log).
+Compilation 2 (source patchée) : Ninja 32 étapes, code retour 0 ; libvulkan_freedreno.so produit.
+Post-traitement local : llvm-strip --strip-unneeded, patchelf --page-size 16384 --set-soname vulkan.freedreno.so, puis patchelf --replace-needed libz.so.1 libz.so car le lien Termux avait référencé le SONAME hôte au lieu du libz.so Android. Contrôle package_driver.validate_elf réussi sur la bibliothèque finale.
+Bibliothèque locale strippée : 14 464 441 octets, SHA-256 829508aa63317a65e25d9cdd4e286ad9e70861ed7596f60ee89519c33d56e5f3. Dépendances : libc.so, libdl.so, libhardware.so, liblog.so, libm.so, libnativewindow.so, libsync.so, libz.so.
+Paquet ZIP expérimental (hors suivi Git, sous turnip_workdir/local-a660-20261221/) : turnip_a660_local_experimental_adrenotools.zip, 2 632 695 octets, SHA-256 bb90d6155b0462e118be52b6f1228c11893ae6d4def897bd78d39b33be6fcba5 ; CRC et contenu {vulkan.freedreno.so, meta.json, build-info.json} revérifiés, empreinte .sha256 vérifiée.
+Provenance du paquet local : build-info.json indique localExperimental=true, runtimeTested=false, compilateur Termux clang 21.1.8 (pas le clang officiel NDK r29 x86_64), ndkVersion r29 pour les bibliothèques libc++ uniquement, et liste des 8 correctifs avec leurs SHA-256. Il n'a pas été fabriqué par scripts/package_driver.py create_package (qui annoncerait à tort ndkVersion r29 pour le compilateur) ; seuls validate_elf et le schéma ZIP/JSON ont servi. Ce paquet n'est pas l'artefact de référence du workflow CI.
+Contrôles projet : bash -n turnip_builder.sh OK ; preflight() sourcé avec uname simulé Linux x86_64 a accepté patches/series et les 8 fichiers ; unittest 11/12 OK, 1 erreur d'environnement Termux (os.link absent dans le Python local) sur test_package_and_no_overwrite, non comptée comme réussie.
+Limites : aucun téléphone Snapdragon 888/Adreno 660, aucun lancement Vulkan/jeu/CTS, aucun test de chauffe ou de performance, aucune compilation via le workflow GitHub x86_64/NDK r29 ; le renommage libz.so.1→libz.so et le ciblage Termux n'ont pas été testés au chargement sur Android.
+Verdict final du 21 décembre 2026 : 8 correctifs upstream déclarés et compilés localement sans erreur, documentation de réglages A660 ajoutée, paquet ZIP expérimental disponible sous turnip_workdir/local-a660-20261221/ ; toute affirmation de gain ou de compatibilité matérielle reste à établir par essais sur appareil et par le build de référence.

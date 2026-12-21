@@ -1,5 +1,11 @@
 # Journal des changements
 
+## 21 décembre 2026 — correctifs a6xx/A660 et pistes de réglage
+
+- Huit correctifs Mesa upstream ajoutés dans `patches/` et déclarés dans `patches/series` (autotune, préchargement des samplers a6xx, FS vide, workaround D32S8, resolve GMEM 4444/1555, descriptors dynamiques).
+- Documentation des variables de réglage Adreno 660 (`TU_AUTOTUNE_ALGO`, `TU_AUTOTUNE_FLAGS`, `TU_DEBUG`, `FD_DEV_FEATURES`) et de profils à comparer, sans gain ni baisse de chauffe promis.
+- Aucun essai matériel Snapdragon 888 / Adreno 660 réalisé ; `runtimeTested` reste faux.
+
 ## 10 octobre 2026 — fiabilisation du projet
 
 - Appel corrigé vers `turnip_builder.sh` et arrêt effectif sur erreur.
